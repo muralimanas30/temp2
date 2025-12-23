@@ -1,0 +1,90 @@
+@startuml
+title DRCP - Report → Accept → Resolve sequence
+
+actor Victim as V
+actor Volunteer as VOL
+participant "Frontend (Browser)" as FE
+participant "API Controller (Express)" as API
+participant "IncidentService" as IS
+participant "VolunteerService" as VS
+database "MongoDB" as DB
+participant "EmailService (nodemailer)" as ES
+participant "Socket Server (Socket.io)" as SOCKET
+
+== Victim reports an incident ==
+V -> FE : Fill & submit Report form (title, description, location)
+FE -> API : POST /api/incidents {incidentData} (Authorization)
+API -> IS : createIncident(incidentData, currentUser)
+IS -> DB : save Incident
+DB --> IS : incident record with _id
+note right of IS
+  After save:
+  - persist incident
+  - set reporting user's assignedIncident
+end note
+IS -> ES : sendIncidentNotificationEmail(incident) [async fire-and-forget]
+IS -> SOCKET : io.emit('newIncident', incident)  <-- notify volunteers/listeners
+IS --> API : return incident
+API --> FE : 201 Created + incident
+
+== Volunteers discover & accept ==
+VOL -> FE : Request available incidents (GET /api/incidents)
+FE -> API : GET /api/incidents
+API -> IS : getAvailableIncidentsForVolunteer(volunteerId)
+IS -> DB : find incidents (status != resolved)
+DB --> IS : incidents[]
+IS --> API : incidents
+API --> FE : incidents[]
+
+VOL -> FE : Click Accept on incident
+FE -> API : POST /api/incidents/{id}/assign (Authorization)
+API -> VS : assignToIncident(userId, incidentId)
+VS -> DB : check constraints, push volunteer into incident.volunteers
+DB --> VS : updated incident
+note right of VS
+  VS ensures:
+  - volunteer not assigned to another unresolved incident
+  - push volunteer id into incident.volunteers
+end note
+VS --> API : success (assignment done)
+
+API -> IS : (optional) update assignedIncident on user record
+IS -> DB : User.findByIdAndUpdate(assignedIncident)
+DB --> IS : updated user
+
+== Notifications after accept ==
+API -> ES : sendVolunteerAssignmentEmail(volunteer, incident) [async]
+API -> ES : sendVictimVolunteerAcceptedEmail(victim, volunteer, incident) [async]
+API -> SOCKET : io.to(`incident_${incidentId}`).emit('newVolunteer', { volunteer, incident }) 
+
+== Volunteer resolves the incident ==
+VOL -> FE : Mark as Resolved (UI action)
+FE -> API : PATCH /api/incidents/{id}/status { status: 'resolved' }
+API -> IS : updateIncidentStatus(incidentId, 'resolved', currentUser)
+IS -> DB : load incident
+DB --> IS : incident doc
+
+note over IS,DB
+ IS removes volunteer/victim references for the resolving user,
+ updates incident.status if appropriate,
+ clears assignedIncident for relevant users.
+end note
+
+IS -> DB : update incident & related users (assignedIncident = null)
+DB --> IS : update results
+
+IS -> ES : (optional) sendIncidentResolvedEmail(...) [async]
+IS -> SOCKET : io.to(`incident_${incidentId}`).emit('incidentResolved', { incidentId })
+
+IS --> API : updated incident
+API --> FE : 200 OK (incident resolved)
+
+== Post-conditions and async behavior ==
+note right
+- EmailService calls run asynchronously; they won't block API responses.
+- Socket messages push real-time updates to joined clients.
+- DB writes are transactional at service-level (best-effort shown).
+- Frontend updates UI optimistically and refreshes via API or socket events.
+end note
+
+@enduml

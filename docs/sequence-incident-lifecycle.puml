@@ -1,0 +1,68 @@
+@startuml DRCP_Incident_Lifecycle_Sequence
+title DRCP – Abstract Incident Lifecycle
+
+actor Victim as V
+actor Volunteer as VOL
+participant "Frontend (App)" as FE
+participant "Backend API" as API
+participant "Services" as S
+database "DB" as DB
+participant "EmailService" as ES
+participant "Socket.io" as SO
+
+== Report Incident ==
+V -> FE : Submit incident (title, desc, location)
+FE -> API : POST /incidents
+API -> S : IncidentService.createIncident(data)
+S -> DB : Insert Incident\n+ link victim
+DB --> S : Incident(_id)
+S -> ES : sendIncidentNotificationEmail(incident) [async]
+S -> SO : emit 'newIncident' (optional)
+S --> API : incident
+API --> FE : 201 Created + incident
+
+== Discover & Accept ==
+VOL -> FE : View available incidents
+FE -> API : GET /incidents
+API -> S : IncidentService.getAvailable(...)
+S -> DB : Query incidents (!= resolved)
+DB --> S : incidents[]
+S --> API : incidents[]
+API --> FE : incidents[]
+
+VOL -> FE : Accept an incident
+FE -> API : POST /incidents/{id}/assign
+API -> S : IncidentService.assignVolunteerToIncident(id, userId)
+S -> DB : Update Incident.volunteers + User.assignedIncident
+DB --> S : ok
+S -> ES : sendVolunteerAssignmentEmail(volunteer, incident) [async]
+S -> ES : sendVictimVolunteerAcceptedEmail(victim, volunteer, incident) [async]
+S -> SO : to room incident_{id}: emit 'newVolunteer' (optional)
+S --> API : updated incident
+API --> FE : 200 OK + incident
+
+== Coordinate ==
+group Real-time (optional)
+  VOL -> FE : Open chat/map
+  V -> FE : Open chat/map
+  FE -> SO : joinIncident(room: incident_{id})
+  SO --> FE : 'newMessage' / 'locationUpdate' / 'incidentAlert'
+end
+
+== Resolve ==
+VOL -> FE : Mark as resolved
+FE -> API : PATCH /incidents/{id}/status {resolved}
+API -> S : IncidentService.updateIncidentStatus(...)
+S -> DB : Remove resolver from arrays\nIf empty -> status=resolved\nClear assignedIncident for users
+DB --> S : updated
+S -> SO : to room incident_{id}: emit 'incidentResolved' (optional)
+S --> API : updated incident
+API --> FE : 200 OK
+
+note right
+- Emails are async (non-blocking).
+- Sockets are used for live updates.
+- DB persists incident, user assignment, and status.
+end note
+
+@enduml

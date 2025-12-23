@@ -1,0 +1,98 @@
+@startuml DRCP_Use_Cases_Vertical
+left to right direction
+scale 1.8
+skinparam dpi 180
+skinparam usecase {
+  BackgroundColor #eef5ff
+  BorderColor #4477aa
+}
+skinparam linetype ortho
+
+' Actors (left)
+actor Victim as V
+actor Volunteer as VOL
+actor Admin as A
+
+' Service (right)
+actor "Email Service" as ES
+
+rectangle DRCP {
+  package "Auth" {
+    (Register) as UC_Reg
+    (Login) as UC_Login
+    (Profile) as UC_Profile
+  }
+
+  package "Incidents" {
+    (Report) as UC_Report
+    (Browse/View) as UC_Browse
+    (Accept/Resolve) as UC_Accept
+  }
+
+  package "Collaboration" {
+    (Chat) as UC_Chat
+    (Live Location) as UC_LiveLoc
+    (Alerts) as UC_Alerts
+  }
+
+  package "Notifications" {
+    (Welcome) as UC_Welcome
+    (Incident Broadcast) as UC_Broadcast
+    (Volunteer Assignment) as UC_AssignMail
+    (Victim Notified) as UC_VictimMail
+  }
+
+  package "Admin" {
+    (Assign) as UC_AdminAssign
+    (Resources) as UC_Resources
+  }
+}
+
+' Auth associations
+V -- UC_Reg
+V -- UC_Login
+VOL -- UC_Reg
+VOL -- UC_Login
+A -- UC_Login
+V -- UC_Profile
+VOL -- UC_Profile
+
+' Incident associations
+V -- UC_Report
+V -- UC_Browse
+VOL -- UC_Browse
+VOL -- UC_Accept
+
+' Collaboration associations
+V -- UC_Chat
+VOL -- UC_Chat
+VOL -- UC_LiveLoc
+VOL -- UC_Alerts
+V -- UC_Alerts
+
+' Admin associations
+A -- UC_AdminAssign
+A -- UC_Resources
+
+' Notification flows
+UC_Reg --> UC_Welcome
+UC_Report --> UC_Broadcast
+UC_Accept --> UC_AssignMail
+UC_Accept --> UC_VictimMail
+
+' Email service linkage on right
+UC_Welcome --> ES
+UC_Broadcast --> ES
+UC_AssignMail --> ES
+UC_VictimMail --> ES
+
+note right of UC_Broadcast
+Includes:
+- Incident details
+- Google Maps link
+- Donation QR (inline)
+- Needed resources
+- Platform link
+end note
+
+@enduml
